@@ -41,6 +41,22 @@ function verifyOAuthState(req, res) {
   return Boolean(expected && supplied && expected === supplied);
 }
 
+function requireMicrosoftOAuth(req, res, next) {
+  const enabled = Boolean(
+    process.env.MICROSOFT_CLIENT_ID &&
+    process.env.MICROSOFT_CLIENT_SECRET &&
+    process.env.MICROSOFT_CALLBACK_URL
+  );
+
+  if (!enabled) {
+    return res.status(404).json({
+      error: "Microsoft sign-in is not enabled."
+    });
+  }
+
+  return next();
+}
+
 async function createExchangeCode(userId) {
   const raw = randomCode(32);
   await prisma.authExchangeCode.deleteMany({ where: { expiresAt: { lt: new Date() } } });
@@ -74,13 +90,13 @@ router.get(
   }
 );
 
-router.get('/microsoft', oauthLimiter, (req, res, next) => {
+router.get('/microsoft', requireMicrosoftOAuth, oauthLimiter, (req, res, next) => {
   const state = issueOAuthState(res);
   return passport.authenticate('microsoft', { state })(req, res, next);
 });
 
 router.get(
-  '/microsoft/callback', oauthLimiter,
+  '/microsoft/callback', requireMicrosoftOAuth, oauthLimiter,
   (req, res, next) => { if (!verifyOAuthState(req, res)) return res.redirect(`${process.env.CLIENT_URL}/login?oauth=state_error`); next(); },
   passport.authenticate('microsoft', { failureRedirect: '/login', session: false }),
   async (req, res) => {

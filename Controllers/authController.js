@@ -50,7 +50,6 @@ function warnIfMissing(name) {
   }
 }
 ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_CALLBACK_URL",
- "MICROSOFT_CLIENT_ID", "MICROSOFT_CLIENT_SECRET", "MICROSOFT_CALLBACK_URL",
  "JWT_SECRET"].forEach(warnIfMissing);
 
 // ✅ Google Strategy — callbackURL from env
@@ -111,71 +110,82 @@ passport.use(
   )
 );
 
-// ✅ Microsoft Strategy — callbackURL from env
-passport.use(
-  new MicrosoftStrategy(
-    {
-      clientID: process.env.MICROSOFT_CLIENT_ID,
-      clientSecret: process.env.MICROSOFT_CLIENT_SECRET,
-      callbackURL: process.env.MICROSOFT_CALLBACK_URL,
-      tenant: process.env.MICROSOFT_TENANT_ID || "consumers",
-      scope: ["user.read"],
-    },
-    async (accessToken, refreshToken, profile, done) => {
-      try {
-        // Some Microsoft/Outlook accounts don't expose an email in the
-        // profile at all (privacy settings, work/school accounts, etc).
-        // Since `email` is a required, unique field in the schema,
-        // calling prisma.user.create() with email: undefined would throw
-        // and crash this auth attempt. Fail cleanly instead.
-        const email = profile.emails?.[0]?.value?.trim().toLowerCase();
+// Microsoft OAuth is optional. It does not block the Games API.
+const microsoftOAuthConfigured = Boolean(
+  process.env.MICROSOFT_CLIENT_ID &&
+  process.env.MICROSOFT_CLIENT_SECRET &&
+  process.env.MICROSOFT_CALLBACK_URL
+);
 
-        if (!email) {
-          return done(
-            new Error("Microsoft account has no accessible email address. Cannot create account — please try Google sign-in instead, or make your Microsoft email visible."),
-            null
-          );
-        }
+if (microsoftOAuthConfigured) {
+  passport.use(
+    new MicrosoftStrategy(
+      {
+        clientID: process.env.MICROSOFT_CLIENT_ID,
+        clientSecret: process.env.MICROSOFT_CLIENT_SECRET,
+        callbackURL: process.env.MICROSOFT_CALLBACK_URL,
+        tenant: process.env.MICROSOFT_TENANT_ID || "consumers",
+        scope: ["user.read"],
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        try {
+          // Some Microsoft/Outlook accounts don't expose an email in the
+          // profile at all (privacy settings, work/school accounts, etc).
+          // Since `email` is a required, unique field in the schema,
+          // calling prisma.user.create() with email: undefined would throw
+          // and crash this auth attempt. Fail cleanly instead.
+          const email = profile.emails?.[0]?.value?.trim().toLowerCase();
 
-        const user = await connectWithRetry(async () => {
-          let existingUser = await prisma.user.findUnique({
-            where: { microsoftId: profile.id },
-          });
+          if (!email) {
+            return done(
+              new Error("Microsoft account has no accessible email address. Cannot create account — please try Google sign-in instead, or make your Microsoft email visible."),
+              null
+            );
+          }
 
-          if (!existingUser) {
-            existingUser = await prisma.user.findUnique({
-              where: { email },
+          const user = await connectWithRetry(async () => {
+            let existingUser = await prisma.user.findUnique({
+              where: { microsoftId: profile.id },
             });
 
-            if (existingUser) {
-              existingUser = await prisma.user.update({
+            if (!existingUser) {
+              existingUser = await prisma.user.findUnique({
                 where: { email },
-                data: { microsoftId: profile.id },
+              });
+
+              if (existingUser) {
+                existingUser = await prisma.user.update({
+                  where: { email },
+                  data: { microsoftId: profile.id },
+                });
+              }
+            }
+
+            if (!existingUser) {
+              existingUser = await prisma.user.create({
+                data: {
+                  name: profile.displayName,
+                  email,
+                  microsoftId: profile.id,
+                  avatar: profile.photos?.[0]?.value || null,
+                },
               });
             }
-          }
 
-          if (!existingUser) {
-            existingUser = await prisma.user.create({
-              data: {
-                name: profile.displayName,
-                email,
-                microsoftId: profile.id,
-                avatar: profile.photos?.[0]?.value || null,
-              },
-            });
-          }
+            return existingUser;
+          });
 
-          return existingUser;
-        });
-
-        return done(null, user);
-      } catch (error) {
-        console.error("Microsoft Auth Error:", error.message);
-        return done(error, null);
+          return done(null, user);
+        } catch (error) {
+          console.error("Microsoft Auth Error:", error.message);
+          return done(error, null);
+        }
       }
-    }
-  )
-);
+    )
+  );
+
+} else {
+  console.info("[authController] Microsoft OAuth disabled.");
+}
 
 module.exports = passport;

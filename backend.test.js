@@ -135,14 +135,9 @@ async function run() {
     assert(location.includes("google.com") || location.includes("accounts.google"), `expected redirect to Google, got: ${location}`);
   });
 
-  await test("GET /auth/microsoft redirects to Microsoft's OAuth consent screen", async () => {
-    const { status, headers } = await get("/auth/microsoft");
-    assert(status === 302 || status === 301, `expected a redirect (301/302), got ${status}`);
-    const location = headers.get("location") || "";
-    assert(
-      location.includes("microsoft.com") || location.includes("login.live") || location.includes("microsoftonline"),
-      `expected redirect to Microsoft, got: ${location}`
-    );
+  await test("GET /auth/microsoft returns 404 when Microsoft OAuth is disabled", async () => {
+    const { status } = await get("/auth/microsoft");
+    assert(status === 404, `expected 404 for disabled Microsoft OAuth, got ${status}`);
   });
 
   await test("GET /auth/google/callback without OAuth code fails gracefully (not 500)", async () => {
